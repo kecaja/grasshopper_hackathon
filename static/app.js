@@ -26,6 +26,7 @@ const initialState = () => ({
   },
   analyzing: false,
   ready: false,
+  resultsMode: false,
 });
 
 let state = initialState();
@@ -145,8 +146,15 @@ async function analyzeFlat() {
   if (!state.ready || state.analyzing) return;
 
   state.analyzing = true;
-  elements.reportPanel.classList.add("hidden");
-  elements.reportRoot.innerHTML = "";
+  state.resultsMode = true;
+  elements.reportPanel.classList.remove("hidden");
+  elements.reportRoot.innerHTML = `
+    <section class="loading-state">
+      <span class="badge">Analiza w toku</span>
+      <h2>Przygotowuję wizualizację 3D i raport mieszkania.</h2>
+      <p>Najpierw identyfikuję rzut w przesłanym pliku, potem generuję wizualizację i analizuję ofertę.</p>
+    </section>
+  `;
   render();
 
   const formData = new FormData();
@@ -168,7 +176,7 @@ async function analyzeFlat() {
     }
 
     addBotMessage("Analiza gotowa. Raport pojawił się po prawej stronie.");
-    renderReport(payload.report);
+    renderReport(payload.report, payload.visualization);
     elements.reportPanel.classList.remove("hidden");
   } catch (error) {
     addBotMessage(`Nie udało się wykonać analizy: ${error.message}`);
@@ -192,9 +200,15 @@ function resetConversation() {
 }
 
 function render() {
+  renderMode();
   renderMessages();
   renderStep();
   renderInputs();
+}
+
+function renderMode() {
+  document.body.classList.toggle("ready-mode", state.ready);
+  document.body.classList.toggle("results-mode", state.resultsMode);
 }
 
 function renderMessages() {
@@ -262,8 +276,10 @@ function renderInputs() {
   }
 }
 
-function renderReport(report) {
+function renderReport(report, visualization = {}) {
   elements.reportRoot.innerHTML = `
+    ${renderVisualization(visualization)}
+
     <section class="verdict">
       <span class="badge">${escapeHtml(report.verdict || "Wymaga sprawdzenia")}</span>
       <strong>${escapeHtml(report.one_sentence || "Brak krótkiego podsumowania.")}</strong>
@@ -283,6 +299,44 @@ function renderReport(report) {
     ${renderListSection("Co zmieniłoby rekomendację", report.what_would_change_my_mind)}
     ${renderListSection("Notatki o źródłach", report.source_notes)}
     ${report.raw_response ? `<pre>${escapeHtml(report.raw_response)}</pre>` : ""}
+  `;
+}
+
+function renderVisualization(visualization = {}) {
+  if (visualization.status === "ready" && visualization.image_data_url) {
+    return `
+      <section class="visualization-section">
+        <div>
+          <p class="eyebrow">Wizualizacja 3D</p>
+          <h2>Rzut mieszkania przetworzony przez Nano Banana</h2>
+        </div>
+        <img src="${escapeAttribute(visualization.image_data_url)}" alt="Wizualizacja 3D rzutu mieszkania wygenerowana przez Nano Banana" />
+        ${visualization.text ? `<p>${escapeHtml(visualization.text)}</p>` : ""}
+      </section>
+    `;
+  }
+
+  if (visualization.source_image_data_url) {
+    return `
+      <section class="visualization-section muted-visualization">
+        <div>
+          <p class="eyebrow">Wizualizacja 3D</p>
+          <h2>Nie udało się wygenerować wizualizacji Nano Banana</h2>
+        </div>
+        <img src="${escapeAttribute(visualization.source_image_data_url)}" alt="Grafika rzutu mieszkania wyodrębniona z przesłanego pliku" />
+        <p>${escapeHtml(visualization.message || "Pokazuję zidentyfikowany rzut źródłowy zamiast wizualizacji 3D.")}</p>
+      </section>
+    `;
+  }
+
+  return `
+    <section class="visualization-section muted-visualization">
+      <div>
+        <p class="eyebrow">Wizualizacja 3D</p>
+        <h2>Brak wizualizacji rzutu</h2>
+      </div>
+      <p>${escapeHtml(visualization.message || "Nie dodano rzutu albo nie udało się zidentyfikować grafiki w PDF.")}</p>
+    </section>
   `;
 }
 
@@ -359,4 +413,8 @@ function escapeHtml(value) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#039;");
+}
+
+function escapeAttribute(value) {
+  return escapeHtml(value);
 }

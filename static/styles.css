@@ -97,6 +97,29 @@ p {
   align-items: start;
 }
 
+.ready-mode .analysis-grid,
+.results-mode .analysis-grid {
+  grid-template-columns: 1fr;
+}
+
+.ready-mode .chat-panel,
+.results-mode .chat-panel,
+.results-mode .inputs-panel {
+  display: none;
+}
+
+.ready-mode .inputs-panel {
+  max-width: 760px;
+}
+
+.results-mode .workspace {
+  max-width: 1440px;
+}
+
+.results-mode .intro-band {
+  display: none;
+}
+
 .panel {
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -336,7 +359,46 @@ input:focus {
 
 .report-root {
   display: grid;
-  gap: 18px;
+  gap: 22px;
+}
+
+.loading-state,
+.visualization-section {
+  display: grid;
+  gap: 12px;
+}
+
+.loading-state h2,
+.visualization-section h2 {
+  margin: 0;
+  font-size: clamp(1.5rem, 2.4vw, 2.4rem);
+  line-height: 1.08;
+}
+
+.loading-state p,
+.visualization-section p {
+  margin-bottom: 0;
+  color: var(--muted);
+  line-height: 1.55;
+}
+
+.visualization-section {
+  padding-bottom: 22px;
+  border-bottom: 1px solid var(--line);
+}
+
+.visualization-section img {
+  display: block;
+  width: 100%;
+  max-height: 72vh;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  object-fit: contain;
+  background: var(--soft);
+}
+
+.muted-visualization img {
+  max-height: 520px;
 }
 
 .verdict {
