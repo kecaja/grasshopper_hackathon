@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="pl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>FlatWise | Profil kupującego</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <main class="app-shell">
+      <section class="workspace" aria-live="polite">
+        <section class="intro-band">
+          <div>
+            <p class="eyebrow">FlatWise</p>
+            <h1>Dobierz mieszkanie do realnych potrzeb</h1>
+          </div>
+          <p>
+            Odpowiedz na kilka pytań. Na końcu dostaniesz profil kupującego, gotowe filtry i wagi rankingu ofert.
+          </p>
+        </section>
+
+        <section class="onboarding-grid">
+          <section class="panel question-panel" aria-labelledby="card-title">
+            <div class="progress-area">
+              <div class="progress-copy">
+                <span id="progress-label">Pytanie 1 z 1</span>
+                <span id="required-label">Wymagane</span>
+              </div>
+              <div class="progress-track" aria-hidden="true">
+                <div id="progress-fill" class="progress-fill"></div>
+              </div>
+            </div>
+
+            <div id="card-root" class="card-root"></div>
+
+            <div class="actions">
+              <button id="back-button" class="button secondary" type="button">Wstecz</button>
+              <button id="skip-button" class="button ghost" type="button">Pomiń</button>
+              <button id="next-button" class="button primary" type="button">Dalej</button>
+            </div>
+          </section>
+
+          <aside class="side-column">
+            <section class="panel profile-panel">
+              <div class="panel-heading">
+                <div>
+                  <p class="eyebrow">Na żywo</p>
+                  <h2>Profil kupującego</h2>
+                </div>
+                <button id="reset-button" class="icon-button" type="button" aria-label="Wyczyść odpowiedzi" title="Wyczyść odpowiedzi">↺</button>
+              </div>
+              <div id="profile-preview" class="profile-preview"></div>
+            </section>
+
+            <section id="result-panel" class="panel result-panel hidden">
+              <div class="panel-heading">
+                <div>
+                  <p class="eyebrow">Wynik</p>
+                  <h2>Gotowy profil wyszukiwania</h2>
+                </div>
+              </div>
+              <div id="result-root" class="result-root"></div>
+            </section>
+          </aside>
+        </section>
+      </section>
+    </main>
+    <script type="module" src="/static/app.js"></script>
+  </body>
+</html>
