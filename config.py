@@ -13,6 +13,7 @@ class Settings:
         "OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"
     )
     nanobanana_model: str = os.getenv("NANOBANANA_MODEL", "google/gemini-2.5-flash-image")
+    google_maps_api_key: str | None = os.getenv("GOOGLE_MAPS_API_KEY")
     app_url: str = os.getenv("APP_URL", "http://127.0.0.1:8001")
     app_name: str = os.getenv("APP_NAME", "FlatWise MVP")
     request_timeout_seconds: float = float(os.getenv("REQUEST_TIMEOUT_SECONDS", "18"))

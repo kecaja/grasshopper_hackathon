@@ -36,7 +36,7 @@ init();
 function init() {
   bindEvents();
   addBotMessage(
-    "Cześć! Podeślij link do oferty dewelopera. Możesz od razu dopisać, co jest dla Ciebie ważne, np. cisza, dojazd, balkon albo odsprzedaż.",
+    "Cześć! Podeślij link do oferty dewelopera. Jeśli mam sprawdzić Geoportal, dopisz dokładny adres: miasto, ulica i numer.",
   );
   render();
 }
@@ -127,7 +127,7 @@ function finishFloorPlanStep() {
 
   state.step = "priorities";
   addBotMessage(
-    "Ostatnie pytanie: co mam szczególnie sprawdzić w tej ofercie? Napisz 2-4 priorytety, np. układ, hałas, słońce, dojazd, cena, potencjał odsprzedaży.",
+    "Ostatnie pytanie: co mam szczególnie sprawdzić? Możesz też dopisać dokładny adres do Geoportalu, np. „Warszawa, ul. Marszałkowska 1”.",
   );
 }
 
@@ -152,7 +152,7 @@ async function analyzeFlat() {
     <section class="loading-state">
       <span class="badge">Analiza w toku</span>
       <h2>Przygotowuję wizualizację 3D i raport mieszkania.</h2>
-      <p>Najpierw identyfikuję rzut w przesłanym pliku, potem generuję wizualizację i analizuję ofertę.</p>
+      <p>Najpierw identyfikuję rzut w przesłanym pliku, potem sprawdzam Geoportal tylko wtedy, gdy podano dokładny adres.</p>
     </section>
   `;
   render();
@@ -176,7 +176,7 @@ async function analyzeFlat() {
     }
 
     addBotMessage("Analiza gotowa. Raport pojawił się po prawej stronie.");
-    renderReport(payload.report, payload.visualization);
+    renderReport(payload.report, payload.visualization, payload.geo_context);
     elements.reportPanel.classList.remove("hidden");
   } catch (error) {
     addBotMessage(`Nie udało się wykonać analizy: ${error.message}`);
@@ -194,7 +194,7 @@ function resetConversation() {
   elements.reportPanel.classList.add("hidden");
   elements.reportRoot.innerHTML = "";
   addBotMessage(
-    "Zaczynamy od nowa. Podeślij link do oferty dewelopera. Możesz od razu dopisać najważniejsze priorytety.",
+    "Zaczynamy od nowa. Podeślij link do oferty dewelopera. Jeśli mam sprawdzić Geoportal, dopisz dokładny adres.",
   );
   render();
 }
@@ -276,78 +276,298 @@ function renderInputs() {
   }
 }
 
-function renderReport(report, visualization = {}) {
+function renderReport(report, visualization = {}, geoContext = {}) {
   elements.reportRoot.innerHTML = `
     ${renderVisualization(visualization)}
 
-    <section class="verdict">
-      <span class="badge">${escapeHtml(report.verdict || "Wymaga sprawdzenia")}</span>
-      <strong>${escapeHtml(report.one_sentence || "Brak krótkiego podsumowania.")}</strong>
-      <p>Pewność: ${escapeHtml(String(report.confidence ?? "?"))}%</p>
-    </section>
+    ${renderCollapsibleSegment(
+      "Rekomendacja",
+      `
+        <section class="verdict">
+          <span class="badge">${escapeHtml(report.verdict || "Wymaga sprawdzenia")}</span>
+          <strong>${escapeHtml(report.one_sentence || "Brak krótkiego podsumowania.")}</strong>
+          <p>Pewność: ${escapeHtml(String(report.confidence ?? "?"))}%</p>
+        </section>
+      `,
+      { eyebrow: "Wynik", meta: `${escapeHtml(String(report.confidence ?? "?"))}%`, open: true },
+    )}
 
-    <section class="report-grid">
-      ${renderAnalysisCard("Układ", report.layout_analysis)}
-      ${renderAnalysisCard("Lokalizacja", report.location_analysis)}
-      ${renderAnalysisCard("Finanse i odsprzedaż", report.financial_resale_view)}
-    </section>
+    ${renderCollapsibleSegment(
+      "Oceny cząstkowe",
+      `
+        <section class="report-grid">
+          ${renderAnalysisCard("Układ", report.layout_analysis)}
+          ${renderAnalysisCard("Lokalizacja", report.location_analysis)}
+          ${renderAnalysisCard("Finanse i odsprzedaż", report.financial_resale_view)}
+        </section>
+      `,
+      { eyebrow: "Analiza", open: true },
+    )}
 
+    ${renderGeoContext(geoContext, report.geoportal_assessment)}
+    ${renderPriceMetrics(report.price_metrics_assessment)}
     ${renderListSection("Fakty z oferty", report.facts_found)}
     ${renderListSection("Ryzyka i deal-breakery", report.deal_breakers)}
     ${renderListSection("Pytania do dewelopera", report.questions_for_developer)}
     ${renderListSection("Następne kroki due diligence", report.due_diligence_next_steps)}
     ${renderListSection("Co zmieniłoby rekomendację", report.what_would_change_my_mind)}
     ${renderListSection("Notatki o źródłach", report.source_notes)}
+    ${renderInfographics(report, geoContext)}
     ${report.raw_response ? `<pre>${escapeHtml(report.raw_response)}</pre>` : ""}
+  `;
+}
+
+function renderGeoContext(context = {}, assessment = {}) {
+  if (!context || context.status === "not_started") return "";
+
+  const coordinates = context.coordinates?.wgs84
+    ? `${context.coordinates.wgs84.lat}, ${context.coordinates.wgs84.lon}`
+    : "Nie ustalono";
+  const parcel = context.parcel?.id
+    ? `${context.parcel.id}${context.parcel.number ? ` / nr ${context.parcel.number}` : ""}`
+    : "Nie ustalono";
+
+  return renderCollapsibleSegment(
+    "Kontekst działki i otoczenia",
+    `
+      ${
+        context.map_image_data_url
+          ? `<img class="geo-map" src="${escapeAttribute(context.map_image_data_url)}" alt="Mapa poglądowa z Geoportalu z lokalizacją mieszkania i buforami analizy" />`
+          : ""
+      }
+
+      <div class="geo-grid">
+        <div>
+          <h4>Adres</h4>
+          <p>${escapeHtml(context.address || "Nie ustalono jednoznacznego adresu.")}</p>
+        </div>
+        <div>
+          <h4>Współrzędne</h4>
+          <p>${escapeHtml(coordinates)}</p>
+        </div>
+        <div>
+          <h4>Działka</h4>
+          <p>${escapeHtml(parcel)}</p>
+        </div>
+      </div>
+
+      ${renderGeoAssessment(assessment)}
+      ${renderGeoSections("Planowanie", context.planning_context)}
+      ${renderGeoSections("Otoczenie fizyczne", context.physical_context)}
+      ${renderGeoSections("Infrastruktura", context.infrastructure_context)}
+      ${renderGeoSections("Rynek", context.market_context ? [context.market_context] : [])}
+      ${renderGeoBuffers(context.buffers)}
+      ${renderGeoIntersections(context.intersections)}
+      ${renderGeoStatuses(context.service_status)}
+      ${renderListSection("Ostrzeżenia Geoportalu", context.warnings)}
+    `,
+    {
+      eyebrow: "Geoportal",
+      meta: context.status || "partial",
+      open: Boolean(context.address && context.status !== "missing_address"),
+      className: "geo-context",
+    },
+  );
+}
+
+function renderGeoAssessment(data = {}) {
+  if (!data || (!data.summary && data.score === undefined)) return "";
+
+  return `
+    <div class="geo-assessment">
+      <h4>Ocena przestrzenna modelu <span>${escapeHtml(String(data.score ?? "?"))}/10</span></h4>
+      ${data.summary ? `<p>${escapeHtml(data.summary)}</p>` : ""}
+      <div class="price-metrics-grid">
+        ${renderMetricColumn("Atuty", data.value_drivers)}
+        ${renderMetricColumn("Ryzyka", data.risk_drivers)}
+        ${renderMetricColumn("Braki danych", data.missing_information)}
+      </div>
+      ${renderMiniList("Bufory", data.buffers)}
+      ${renderMiniList("Status źródeł", data.service_status)}
+    </div>
+  `;
+}
+
+function renderGeoSections(title, items = []) {
+  const usefulItems = (items || []).filter(Boolean);
+  if (!usefulItems.length) return "";
+
+  return `
+    <div class="geo-section">
+      <h4>${escapeHtml(title)}</h4>
+      <div class="geo-status-list">
+        ${usefulItems
+          .map(
+            (item) => `
+              <article>
+                <strong>${escapeHtml(item.service || "Źródło")}</strong>
+                <span>${escapeHtml(item.status || "unknown")}</span>
+                <p>${escapeHtml(item.summary || "Brak dodatkowego opisu.")}</p>
+                ${renderFeatureProperties(item.features)}
+              </article>
+            `,
+          )
+          .join("")}
+      </div>
+    </div>
+  `;
+}
+
+function renderFeatureProperties(features = []) {
+  if (!features?.length) return "";
+  return `
+    <ul class="geo-feature-list">
+      ${features
+        .map((feature) => {
+          const entries = Object.entries(feature || {}).slice(0, 6);
+          return `<li>${entries.map(([key, value]) => `${escapeHtml(key)}: ${escapeHtml(value)}`).join(", ")}</li>`;
+        })
+        .join("")}
+    </ul>
+  `;
+}
+
+function renderGeoBuffers(buffers = []) {
+  if (!buffers?.length) return "";
+  return `
+    <div class="geo-section">
+      <h4>Bufory analizy</h4>
+      <div class="buffer-list">
+        ${buffers
+          .map(
+            (buffer) => `
+              <div>
+                <strong>${escapeHtml(buffer.radius_m)} m</strong>
+                <span>${escapeHtml(buffer.use)}</span>
+              </div>
+            `,
+          )
+          .join("")}
+      </div>
+    </div>
+  `;
+}
+
+function renderGeoIntersections(intersections = []) {
+  if (!intersections?.length) return "";
+  return `
+    <div class="geo-section">
+      <h4>Przecięcia i bufory</h4>
+      <div class="geo-status-list">
+        ${intersections
+          .map(
+            (item) => `
+              <article>
+                <strong>${escapeHtml(item.label || item.theme || "Warstwa")}</strong>
+                <span>${escapeHtml(item.status || "unknown")}</span>
+                <p>${escapeHtml(item.summary || "Brak opisu.")}</p>
+                <p>Bufory: ${escapeHtml((item.buffers_m || []).join(" m, "))}${item.buffers_m?.length ? " m" : ""}</p>
+              </article>
+            `,
+          )
+          .join("")}
+      </div>
+    </div>
+  `;
+}
+
+function renderGeoStatuses(statuses = []) {
+  if (!statuses?.length) return "";
+  return `
+    <details class="geo-status-details">
+      <summary>Status usług Geoportalu</summary>
+      <ul>
+        ${statuses
+          .map(
+            (item) => `
+              <li>
+                <strong>${escapeHtml(item.service || "Usługa")}:</strong>
+                ${escapeHtml(item.status || "unknown")}
+              </li>
+            `,
+          )
+          .join("")}
+      </ul>
+    </details>
+  `;
+}
+
+function renderPriceMetrics(data = {}) {
+  if (!data || (!data.summary && data.score === undefined)) return "";
+
+  return renderCollapsibleSegment(
+    "Ocena według metryk wartości mieszkania",
+    `
+      ${data.summary ? `<p>${escapeHtml(data.summary)}</p>` : ""}
+      <div class="price-metrics-grid">
+        ${renderMetricColumn("Co wspiera wartość", data.value_drivers)}
+        ${renderMetricColumn("Co obniża atrakcyjność", data.risk_drivers)}
+        ${renderMetricColumn("Brakujące dane", data.missing_information)}
+      </div>
+    `,
+    {
+      eyebrow: "Metryki ceny",
+      meta: `${escapeHtml(String(data.score ?? "?"))}/10`,
+      open: true,
+      className: "price-metrics",
+    },
+  );
+}
+
+function renderMetricColumn(title, items = []) {
+  if (!items?.length) return "";
+  return `
+    <div class="metric-column">
+      <h4>${escapeHtml(title)}</h4>
+      <ul>${items.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>
+    </div>
   `;
 }
 
 function renderVisualization(visualization = {}) {
   if (visualization.status === "ready" && visualization.image_data_url) {
-    return `
-      <section class="visualization-section">
-        <div>
-          <p class="eyebrow">Wizualizacja 3D</p>
-          <h2>Rzut mieszkania przetworzony przez Nano Banana</h2>
-        </div>
-        <img src="${escapeAttribute(visualization.image_data_url)}" alt="Wizualizacja 3D rzutu mieszkania wygenerowana przez Nano Banana" />
-        ${visualization.text ? `<p>${escapeHtml(visualization.text)}</p>` : ""}
-      </section>
-    `;
+    return renderCollapsibleSegment(
+      "Wizualizacja rzutu mieszkania",
+      `
+        <img src="${escapeAttribute(visualization.image_data_url)}" alt="Wizualizacja 3D rzutu mieszkania wygenerowana na podstawie przesłanego planu" />
+      `,
+      { eyebrow: "Wizualizacja 3D", open: true, className: "visualization-section" },
+    );
   }
 
   if (visualization.source_image_data_url) {
-    return `
-      <section class="visualization-section muted-visualization">
-        <div>
-          <p class="eyebrow">Wizualizacja 3D</p>
-          <h2>Nie udało się wygenerować wizualizacji Nano Banana</h2>
-        </div>
+    return renderCollapsibleSegment(
+      "Nie udało się wygenerować wizualizacji",
+      `
         <img src="${escapeAttribute(visualization.source_image_data_url)}" alt="Grafika rzutu mieszkania wyodrębniona z przesłanego pliku" />
         <p>${escapeHtml(visualization.message || "Pokazuję zidentyfikowany rzut źródłowy zamiast wizualizacji 3D.")}</p>
-      </section>
-    `;
+      `,
+      { eyebrow: "Wizualizacja 3D", open: true, className: "visualization-section muted-visualization" },
+    );
   }
 
-  return `
-    <section class="visualization-section muted-visualization">
-      <div>
-        <p class="eyebrow">Wizualizacja 3D</p>
-        <h2>Brak wizualizacji rzutu</h2>
-      </div>
+  return renderCollapsibleSegment(
+    "Brak wizualizacji rzutu",
+    `
       <p>${escapeHtml(visualization.message || "Nie dodano rzutu albo nie udało się zidentyfikować grafiki w PDF.")}</p>
-    </section>
-  `;
+    `,
+    { eyebrow: "Wizualizacja 3D", open: false, className: "visualization-section muted-visualization" },
+  );
 }
 
 function renderAnalysisCard(title, data = {}) {
   return `
-    <article class="analysis-card">
-      <h3>${escapeHtml(title)} <span>${escapeHtml(String(data.score ?? "?"))}/10</span></h3>
-      ${renderMiniList("Plusy", data.positives)}
-      ${renderMiniList("Ryzyka", data.risks)}
-      ${renderMiniList("Braki danych", data.missing_information)}
-    </article>
+    <details class="analysis-card" open>
+      <summary>
+        <h3>${escapeHtml(title)} <span>${escapeHtml(String(data.score ?? "?"))}/10</span></h3>
+        <span class="collapse-icon" aria-hidden="true">⌄</span>
+      </summary>
+      <div class="analysis-card-body">
+        ${renderMiniList("Plusy", data.positives)}
+        ${renderMiniList("Ryzyka", data.risks)}
+        ${renderMiniList("Braki danych", data.missing_information)}
+      </div>
+    </details>
   `;
 }
 
@@ -363,12 +583,159 @@ function renderMiniList(title, items = []) {
 
 function renderListSection(title, items = []) {
   if (!items?.length) return "";
-  return `
+  return renderCollapsibleSegment(
+    title,
+    `
     <section class="list-section">
-      <h3>${escapeHtml(title)}</h3>
       <ul>${items.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>
     </section>
+  `,
+    { eyebrow: "Sekcja", meta: String(items.length), open: true },
+  );
+}
+
+function renderCollapsibleSegment(title, body, options = {}) {
+  if (!body) return "";
+  const openAttribute = options.open === false ? "" : " open";
+  const className = options.className ? ` ${options.className}` : "";
+  const meta = options.meta ? `<span class="segment-meta">${escapeHtml(options.meta)}</span>` : "";
+
+  return `
+    <details class="collapsible-segment${className}"${openAttribute}>
+      <summary>
+        <div>
+          ${options.eyebrow ? `<p class="eyebrow">${escapeHtml(options.eyebrow)}</p>` : ""}
+          <h3>${escapeHtml(title)}</h3>
+        </div>
+        <span class="segment-actions">
+          ${meta}
+          <span class="collapse-icon" aria-hidden="true">⌄</span>
+        </span>
+      </summary>
+      <div class="segment-body">${body}</div>
+    </details>
   `;
+}
+
+function renderInfographics(report = {}) {
+  const scoreItems = [
+    ["Układ", report.layout_analysis?.score],
+    ["Lokalizacja", report.location_analysis?.score],
+    ["Finanse", report.financial_resale_view?.score],
+    ["Cena", report.price_metrics_assessment?.score],
+    ["Geo", report.geoportal_assessment?.score],
+  ].filter(([, score]) => score !== undefined && score !== null);
+
+  const evidenceItems = [
+    ["Plusy", countItems(report.layout_analysis?.positives) + countItems(report.location_analysis?.positives) + countItems(report.financial_resale_view?.positives)],
+    ["Ryzyka", countItems(report.layout_analysis?.risks) + countItems(report.location_analysis?.risks) + countItems(report.financial_resale_view?.risks) + countItems(report.deal_breakers)],
+    ["Braki danych", countItems(report.layout_analysis?.missing_information) + countItems(report.location_analysis?.missing_information) + countItems(report.financial_resale_view?.missing_information)],
+  ];
+
+  const maxEvidence = Math.max(...evidenceItems.map(([, value]) => value), 1);
+  const recommendation = recommendationPercent(report);
+
+  return renderCollapsibleSegment(
+    "Infografiki podsumowujące",
+    `
+      <section class="infographics">
+        <article class="info-panel">
+          <h4>Profil ocen</h4>
+          <div class="score-bars">
+            ${scoreItems.map(([label, score]) => renderScoreBar(label, score)).join("")}
+          </div>
+        </article>
+
+        <article class="info-panel">
+          <h4>Bilans analizy</h4>
+          <div class="evidence-bars">
+            ${evidenceItems
+              .map(
+                ([label, value]) => `
+                  <div class="evidence-row">
+                    <span>${escapeHtml(label)}</span>
+                    <div><i style="width: ${Math.round((value / maxEvidence) * 100)}%"></i></div>
+                    <strong>${escapeHtml(value)}</strong>
+                  </div>
+                `,
+              )
+              .join("")}
+          </div>
+        </article>
+
+        <article class="info-panel">
+          <h4>Rekomendacja</h4>
+          <div class="recommendation-donut" style="${recommendationDonutStyle(recommendation)}">
+            <span>${escapeHtml(recommendation)}%</span>
+          </div>
+          <p class="recommendation-copy">${escapeHtml(recommendationLabel(report.verdict, recommendation))}</p>
+        </article>
+      </section>
+    `,
+    { eyebrow: "Na koniec", open: true, className: "infographics-segment" },
+  );
+}
+
+function renderScoreBar(label, score) {
+  const normalized = Math.max(0, Math.min(10, Number(score) || 0));
+  return `
+    <div class="score-row">
+      <span>${escapeHtml(label)}</span>
+      <div><i style="width: ${normalized * 10}%"></i></div>
+      <strong>${escapeHtml(normalized)}/10</strong>
+    </div>
+  `;
+}
+
+function countItems(items = []) {
+  return Array.isArray(items) ? items.length : 0;
+}
+
+function recommendationPercent(report = {}) {
+  const confidence = clampPercent(Number(report.confidence));
+  const scores = [
+    report.layout_analysis?.score,
+    report.location_analysis?.score,
+    report.financial_resale_view?.score,
+    report.price_metrics_assessment?.score,
+    report.geoportal_assessment?.score,
+  ]
+    .map((score) => Number(score))
+    .filter((score) => Number.isFinite(score));
+
+  const scoreAverage = scores.length
+    ? Math.round((scores.reduce((sum, score) => sum + score, 0) / scores.length) * 10)
+    : null;
+
+  const verdictBaseline = verdictPercent(report.verdict);
+  const parts = [confidence, scoreAverage, verdictBaseline].filter((value) => value !== null);
+  if (!parts.length) return 50;
+  return clampPercent(Math.round(parts.reduce((sum, value) => sum + value, 0) / parts.length));
+}
+
+function verdictPercent(verdict = "") {
+  const normalized = String(verdict).toLowerCase();
+  if (normalized.includes("dobry")) return 82;
+  if (normalized.includes("rozważenia") || normalized.includes("rozwazenia")) return 65;
+  if (normalized.includes("unikać") || normalized.includes("unikac")) return 25;
+  if (normalized.includes("wymaga")) return 50;
+  return null;
+}
+
+function clampPercent(value) {
+  if (!Number.isFinite(value)) return null;
+  return Math.max(0, Math.min(100, Math.round(value)));
+}
+
+function recommendationDonutStyle(percent) {
+  return `--recommendation: conic-gradient(#216b55 0 ${percent}%, #d8dfd8 ${percent}% 100%)`;
+}
+
+function recommendationLabel(verdict, percent) {
+  if (percent >= 75) return verdict || "Mieszkanie wygląda na mocno rekomendowane.";
+  if (percent >= 55) return verdict || "Mieszkanie wygląda na warte dalszego sprawdzenia.";
+  if (percent >= 40) return verdict || "Rekomendacja jest niejednoznaczna.";
+  return verdict || "Mieszkanie ma niski poziom rekomendacji.";
 }
 
 function addBotMessage(text) {
