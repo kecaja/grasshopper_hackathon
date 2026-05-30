@@ -41,7 +41,7 @@ def onboarding_spec() -> dict[str, Any]:
     try:
         return json.loads(ONBOARDING_SPEC_PATH.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        raise HTTPException(status_code=500, detail="Could not load onboarding specification.") from exc
+        raise HTTPException(status_code=500, detail="Nie udało się wczytać konfiguracji onboardingu.") from exc
 
 
 @app.post("/api/analyze")
@@ -52,18 +52,18 @@ async def analyze_flat(
 ) -> dict[str, Any]:
     parsed = urlparse(url)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        raise HTTPException(status_code=400, detail="Please provide a valid http(s) URL.")
+        raise HTTPException(status_code=400, detail="Podaj poprawny adres URL zaczynający się od http(s).")
 
     openrouter_api_key = sanitize_openrouter_api_key(settings.openrouter_api_key)
     if not openrouter_api_key:
         raise HTTPException(
             status_code=400,
-            detail="OPENROUTER_API_KEY is not set. Add it to your .env and restart the server.",
+            detail="Brakuje OPENROUTER_API_KEY. Dodaj klucz do .env i uruchom serwer ponownie.",
         )
     if openrouter_api_key in {"sk-your-key", "sk-or-your-key"} or len(openrouter_api_key) < 32:
         raise HTTPException(
             status_code=400,
-            detail="OPENROUTER_API_KEY looks like a placeholder or is too short. Paste a real OpenRouter key into .env and restart the server.",
+            detail="OPENROUTER_API_KEY wygląda jak placeholder albo jest za krótki. Wklej prawdziwy klucz do .env i uruchom serwer ponownie.",
         )
 
     listing = await extract_listing(url)
@@ -91,7 +91,7 @@ async def extract_listing(url: str) -> dict[str, Any]:
             response = await client.get(url)
             response.raise_for_status()
     except httpx.HTTPError as exc:
-        raise HTTPException(status_code=422, detail=f"Could not fetch listing: {exc}") from exc
+        raise HTTPException(status_code=422, detail=f"Nie udało się pobrać oferty: {exc}") from exc
 
     soup = BeautifulSoup(response.text, "html.parser")
     for tag in soup(["script", "style", "noscript", "svg", "iframe", "header", "footer", "nav"]):
@@ -141,7 +141,7 @@ async def read_uploaded_file(upload: UploadFile | None) -> dict[str, Any] | None
 
     content = await upload.read()
     if len(content) > settings.max_upload_bytes:
-        raise HTTPException(status_code=413, detail="Floor plan file is too large.")
+        raise HTTPException(status_code=413, detail="Plik z rzutem jest za duży.")
 
     content_type = upload.content_type or "application/octet-stream"
     result: dict[str, Any] = {
@@ -158,7 +158,7 @@ async def read_uploaded_file(upload: UploadFile | None) -> dict[str, Any] | None
     else:
         raise HTTPException(
             status_code=400,
-            detail="Upload a floor plan as PNG, JPG, WebP, or PDF.",
+            detail="Dodaj rzut jako PNG, JPG, WebP albo PDF.",
         )
 
     return result
@@ -197,9 +197,8 @@ async def create_openrouter_report(
         {
             "role": "system",
             "content": (
-                "You are an honest Polish residential real-estate analyst. "
-                "Separate facts from judgment. Do not invent details. "
-                "If evidence is weak, say so directly."
+                "Jesteś rzetelnym analitykiem polskiego rynku mieszkaniowego. "
+                "Oddzielasz fakty od oceny, nie zmyślasz danych i jasno mówisz, gdy dowody są słabe."
             ),
         },
         {"role": "user", "content": content},
@@ -238,7 +237,7 @@ async def post_openrouter_chat_completion(
     if response.status_code >= 400:
         raise HTTPException(
             status_code=502,
-            detail=f"OpenRouter request failed: {response.status_code} - {response.text}",
+            detail=f"Zapytanie do OpenRouter nie powiodło się: {response.status_code} - {response.text}",
         )
 
     try:
@@ -246,7 +245,7 @@ async def post_openrouter_chat_completion(
     except json.JSONDecodeError as exc:
         raise HTTPException(
             status_code=502,
-            detail="OpenRouter returned a non-JSON response.",
+            detail="OpenRouter zwrócił odpowiedź, której nie da się odczytać jako JSON.",
         ) from exc
 
 
@@ -256,43 +255,43 @@ def build_prompt(
     notes: str,
     uploaded_file: dict[str, Any] | None,
 ) -> str:
-    uploaded_summary = "No floor plan uploaded."
+    uploaded_summary = "Nie dodano rzutu mieszkania."
     if uploaded_file:
         if uploaded_file.get("image_data_url"):
             uploaded_summary = (
-                f"User uploaded an image floor plan named {uploaded_file.get('filename')}."
+                f"Użytkownik dodał rzut mieszkania jako obraz: {uploaded_file.get('filename')}."
             )
         elif uploaded_file.get("pdf_text"):
             uploaded_summary = (
-                f"User uploaded a PDF named {uploaded_file.get('filename')}. "
-                f"Extracted PDF text:\n{uploaded_file.get('pdf_text')}"
+                f"Użytkownik dodał PDF: {uploaded_file.get('filename')}. "
+                f"Tekst wyodrębniony z PDF:\n{uploaded_file.get('pdf_text')}"
             )
         else:
             uploaded_summary = (
-                f"User uploaded {uploaded_file.get('filename')}, but no readable content was extracted."
+                f"Użytkownik dodał {uploaded_file.get('filename')}, ale nie udało się odczytać treści."
             )
 
     return f"""
-Analyze this Polish new-build flat listing for a buyer.
+Przeanalizuj tę polską ofertę mieszkania od dewelopera dla osoby kupującej.
 
-Listing URL:
+Adres oferty:
 {url}
 
-User notes:
-{notes or "None"}
+Notatki i priorytety użytkownika:
+{notes or "Brak"}
 
-Scraped listing evidence:
+Dowody pobrane ze strony oferty:
 {json.dumps(listing, ensure_ascii=False, indent=2)}
 
-Uploaded floor plan evidence:
+Dowody z dodanego rzutu:
 {uploaded_summary}
 
-Return ONLY valid JSON with this shape:
+Zwróć WYŁĄCZNIE poprawny JSON w poniższym kształcie. Klucze zostaw po angielsku, ale wszystkie wartości tekstowe pisz po polsku:
 {{
-  "verdict": "Good choice | Maybe | Avoid | Needs more due diligence",
+  "verdict": "Dobry wybór | Do rozważenia | Unikać | Wymaga dalszego sprawdzenia",
   "confidence": 0-100,
-  "one_sentence": "short plain-English recommendation",
-  "facts_found": ["verifiable fact from the evidence"],
+  "one_sentence": "krótka rekomendacja po polsku",
+  "facts_found": ["weryfikowalny fakt z dowodów"],
   "layout_analysis": {{
     "score": 0-10,
     "positives": ["..."],
@@ -315,15 +314,16 @@ Return ONLY valid JSON with this shape:
   "questions_for_developer": ["..."],
   "due_diligence_next_steps": ["..."],
   "what_would_change_my_mind": ["..."],
-  "source_notes": ["mention which claims came from scraped listing, uploaded floor plan, or listing URL"]
+  "source_notes": ["wskaż, które twierdzenia pochodzą ze strony oferty, rzutu albo samego adresu URL"]
 }}
 
-Rules:
-- Be direct and skeptical.
-- Do not assume the flat is good just because the listing text is positive.
-- For location, analyze only what can be inferred from scraped listing text and URL. If address is missing, mark uncertainty.
-- For layout, use the uploaded image if present. If only text is available, explain the limitation.
-- Include Polish-market buyer checks: KW/land title, developer agreement, rachunek powierniczy, parking/storage costs, noise, sun exposure, HOA/admin fees, handover standard, and surrounding planned development.
+Zasady:
+- Pisz po polsku, konkretnie i sceptycznie.
+- Oddzielaj fakty od oceny. Nie dopowiadaj szczegółów, których nie ma w źródłach.
+- Nie zakładaj, że mieszkanie jest dobre tylko dlatego, że opis sprzedażowy brzmi pozytywnie.
+- Lokalizację oceniaj tylko na podstawie tekstu oferty i adresu URL. Jeśli brakuje adresu, nazwij niepewność.
+- Układ oceniaj na podstawie rzutu, jeśli został dodany. Jeśli go nie ma, jasno opisz ograniczenie analizy.
+- Uwzględnij polskie checklisty kupującego: KW, umowa deweloperska, rachunek powierniczy, koszty parkingu/komórki, hałas, nasłonecznienie, czynsz/opłaty administracyjne, standard wykończenia i planowane inwestycje w okolicy.
 """.strip()
 
 
@@ -351,9 +351,9 @@ def parse_report(text: str) -> dict[str, Any]:
             except json.JSONDecodeError:
                 pass
     return {
-        "verdict": "Needs more due diligence",
+        "verdict": "Wymaga dalszego sprawdzenia",
         "confidence": 25,
-        "one_sentence": "The model response could not be parsed as structured JSON.",
+        "one_sentence": "Nie udało się odczytać odpowiedzi modelu jako uporządkowanego JSON.",
         "raw_response": text,
     }
 

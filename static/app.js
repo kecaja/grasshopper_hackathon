@@ -1,209 +1,362 @@
-import {
-  getPresetAnswer,
-  isEmptyAnswer,
-  readCardValue,
-  renderQuestionCard,
-  validateAnswer,
-} from "./js/components.js";
-import { createState, getVisibleCards, saveAnswer, skipAnswer } from "./js/state.js";
-import { renderOutcome, renderProfilePreview } from "./js/results.js";
-
 const elements = {
-  cardRoot: document.querySelector("#card-root"),
-  progressLabel: document.querySelector("#progress-label"),
-  progressFill: document.querySelector("#progress-fill"),
-  requiredLabel: document.querySelector("#required-label"),
-  backButton: document.querySelector("#back-button"),
-  skipButton: document.querySelector("#skip-button"),
-  nextButton: document.querySelector("#next-button"),
+  chatLog: document.querySelector("#chat-log"),
+  chatForm: document.querySelector("#chat-form"),
+  chatInput: document.querySelector("#chat-input"),
+  sendButton: document.querySelector("#send-button"),
+  stepPill: document.querySelector("#step-pill"),
+  fileQuestion: document.querySelector("#file-question"),
+  floorPlanInput: document.querySelector("#floor-plan-input"),
+  skipFileButton: document.querySelector("#skip-file-button"),
+  inputSummary: document.querySelector("#input-summary"),
+  analyzeButton: document.querySelector("#analyze-button"),
   resetButton: document.querySelector("#reset-button"),
-  profilePreview: document.querySelector("#profile-preview"),
-  resultPanel: document.querySelector("#result-panel"),
-  resultRoot: document.querySelector("#result-root"),
+  statusText: document.querySelector("#status-text"),
+  reportPanel: document.querySelector("#report-panel"),
+  reportRoot: document.querySelector("#report-root"),
 };
 
-let state;
+const initialState = () => ({
+  step: "listing_url",
+  messages: [],
+  inputs: {
+    url: "",
+    notes: "",
+    floorPlan: null,
+    floorPlanSkipped: false,
+  },
+  analyzing: false,
+  ready: false,
+});
+
+let state = initialState();
 
 init();
 
-async function init() {
-  try {
-    const response = await fetch("/api/onboarding-spec");
-    if (!response.ok) throw new Error("Nie udało się pobrać konfiguracji onboardingu.");
-
-    const spec = await response.json();
-    state = createState(spec);
-    bindEvents();
-    render();
-  } catch (error) {
-    elements.cardRoot.innerHTML = `
-      <div class="error-box">
-        <strong>Nie można uruchomić onboardingu.</strong>
-        <p>${error.message}</p>
-      </div>
-    `;
-  }
+function init() {
+  bindEvents();
+  addBotMessage(
+    "Cześć! Podeślij link do oferty dewelopera. Możesz od razu dopisać, co jest dla Ciebie ważne, np. cisza, dojazd, balkon albo odsprzedaż.",
+  );
+  render();
 }
 
 function bindEvents() {
-  elements.backButton.addEventListener("click", goBack);
-  elements.skipButton.addEventListener("click", skipCurrentCard);
-  elements.nextButton.addEventListener("click", goNext);
-  elements.resetButton.addEventListener("click", resetFlow);
-  elements.cardRoot.addEventListener("change", handleCardChange);
-  elements.cardRoot.addEventListener("input", handleCardInput);
-  elements.cardRoot.addEventListener("click", handleCardClick);
+  elements.chatForm.addEventListener("submit", handleChatSubmit);
+  elements.floorPlanInput.addEventListener("change", handleFileSelected);
+  elements.skipFileButton.addEventListener("click", skipFloorPlan);
+  elements.analyzeButton.addEventListener("click", analyzeFlat);
+  elements.resetButton.addEventListener("click", resetConversation);
 }
 
-function render() {
-  const cards = getVisibleCards(state);
-  const card = cards[state.currentIndex];
-  const value = state.answers[card.id];
+function handleChatSubmit(event) {
+  event.preventDefault();
+  const text = elements.chatInput.value.trim();
+  if (!text) return;
 
-  elements.cardRoot.innerHTML = renderQuestionCard(card, value, state.errors[card.id]);
-  renderProgress(cards, card);
-  renderNavigation(cards, card);
-  renderSideColumn();
-}
+  addUserMessage(text);
+  elements.chatInput.value = "";
 
-function renderProgress(cards, card) {
-  const current = state.currentIndex + 1;
-  const total = Math.max(cards.length, 1);
-  const progress = Math.round((current / total) * 100);
-
-  elements.progressLabel.textContent = `Pytanie ${current} z ${total}`;
-  elements.requiredLabel.textContent = card.required ? "Wymagane" : "Opcjonalne";
-  elements.requiredLabel.className = card.required ? "" : "optional";
-  elements.progressFill.style.width = `${progress}%`;
-}
-
-function renderNavigation(cards, card) {
-  elements.backButton.disabled = state.currentIndex === 0;
-  elements.skipButton.classList.toggle("hidden", Boolean(card.required));
-  elements.nextButton.textContent = state.currentIndex === cards.length - 1 ? "Zobacz wynik" : "Dalej";
-}
-
-function renderSideColumn() {
-  elements.profilePreview.innerHTML = renderProfilePreview(state);
-
-  if (state.completed) {
-    elements.resultRoot.innerHTML = renderOutcome(state);
-    elements.resultPanel.classList.remove("hidden");
-  } else {
-    elements.resultPanel.classList.add("hidden");
+  if (state.step === "listing_url") {
+    handleListingAnswer(text);
+  } else if (state.step === "floor_plan") {
+    handleFloorPlanTextAnswer(text);
+  } else if (state.step === "priorities") {
+    handlePrioritiesAnswer(text);
+  } else if (state.ready) {
+    addBotMessage("Mam już komplet danych. Możesz uruchomić analizę przyciskiem po prawej stronie.");
   }
-}
 
-function handleCardClick(event) {
-  const presetButton = event.target.closest("[data-preset-index]");
-  if (!presetButton) return;
-
-  const card = getCurrentCard();
-  const presetAnswer = getPresetAnswer(card, Number(presetButton.dataset.presetIndex));
-  if (!presetAnswer) return;
-
-  state.completed = false;
-  saveAnswer(state, card, presetAnswer);
   render();
 }
 
-function handleCardChange(event) {
-  const card = getCurrentCard();
+function handleListingAnswer(text) {
+  const url = extractUrl(text);
 
-  if (card.type === "multi_select" && card.max_selected) {
-    const value = readCardValue(card, elements.cardRoot);
-    if (value.length > card.max_selected) {
-      event.target.checked = false;
-      state.errors[card.id] = `Możesz wybrać maksymalnie ${card.max_selected} odpowiedzi.`;
-      render();
-      return;
-    }
-  }
-
-  const shouldRerenderLocation = event.target.name === `${card.id}-mode`;
-  commitCurrentAnswer({ rerender: card.type !== "location_select" || shouldRerenderLocation });
-}
-
-function handleCardInput(event) {
-  if (event.target.matches("[data-range-min], [data-range-max]")) {
-    const labelInput = elements.cardRoot.querySelector("[data-range-label]");
-    if (labelInput) labelInput.value = "";
-  }
-
-  commitCurrentAnswer({ rerender: false });
-}
-
-function goBack() {
-  if (state.currentIndex === 0) return;
-  state.currentIndex -= 1;
-  state.completed = false;
-  render();
-}
-
-function skipCurrentCard() {
-  const card = getCurrentCard();
-  if (card.required) return;
-
-  skipAnswer(state, card);
-  moveForwardOrComplete();
-}
-
-function goNext() {
-  const card = getCurrentCard();
-  const value = readCardValue(card, elements.cardRoot);
-  const validation = validateAnswer(card, value);
-
-  if (!validation.valid) {
-    state.errors[card.id] = validation.message;
-    render();
+  if (!url) {
+    addBotMessage("Potrzebuję linku zaczynającego się od http:// albo https://. Wklej proszę adres oferty.");
     return;
   }
 
-  if (!isEmptyAnswer(card, value)) {
-    saveAnswer(state, card, value);
-  } else {
-    skipAnswer(state, card);
+  state.inputs.url = url;
+  const possibleNotes = text.replace(url, "").trim();
+  if (possibleNotes.length > 12) {
+    appendNotes(possibleNotes);
   }
 
-  moveForwardOrComplete();
+  state.step = "floor_plan";
+  addBotMessage(
+    "Super, mam link. Masz rzut mieszkania jako obraz albo PDF? Możesz go dodać tutaj albo kliknąć „Nie mam rzutu”.",
+  );
 }
 
-function moveForwardOrComplete() {
-  const cards = getVisibleCards(state);
-
-  if (state.currentIndex >= cards.length - 1) {
-    state.completed = true;
-  } else {
-    state.currentIndex += 1;
-    state.completed = false;
+function handleFloorPlanTextAnswer(text) {
+  if (isSkipIntent(text)) {
+    state.inputs.floorPlanSkipped = true;
+    finishFloorPlanStep();
+    return;
   }
 
+  addBotMessage("Jeśli masz rzut, dodaj plik przyciskiem pod rozmową. Jeśli nie masz, napisz „nie mam” albo kliknij przycisk pomijania.");
+}
+
+function handleFileSelected(event) {
+  const file = event.target.files?.[0];
+  if (!file) return;
+
+  state.inputs.floorPlan = file;
+  state.inputs.floorPlanSkipped = false;
+  addUserMessage(`Dodałem rzut: ${file.name}`);
+  finishFloorPlanStep();
   render();
 }
 
-function resetFlow() {
-  state = createState(state.spec);
+function skipFloorPlan() {
+  state.inputs.floorPlan = null;
+  state.inputs.floorPlanSkipped = true;
+  addUserMessage("Nie mam teraz rzutu mieszkania.");
+  finishFloorPlanStep();
   render();
 }
 
-function commitCurrentAnswer({ rerender }) {
-  const card = getCurrentCard();
-  const value = readCardValue(card, elements.cardRoot);
-
-  if (isEmptyAnswer(card, value)) {
-    skipAnswer(state, card);
-  } else {
-    state.completed = false;
-    saveAnswer(state, card, value);
+function finishFloorPlanStep() {
+  if (state.inputs.notes.length >= 20) {
+    markReady();
+    return;
   }
 
-  if (rerender) {
+  state.step = "priorities";
+  addBotMessage(
+    "Ostatnie pytanie: co mam szczególnie sprawdzić w tej ofercie? Napisz 2-4 priorytety, np. układ, hałas, słońce, dojazd, cena, potencjał odsprzedaży.",
+  );
+}
+
+function handlePrioritiesAnswer(text) {
+  appendNotes(text);
+  markReady();
+}
+
+function markReady() {
+  state.step = "ready";
+  state.ready = true;
+  addBotMessage("Mam komplet danych do analizy. Sprawdź podsumowanie po prawej i kliknij „Analizuj mieszkanie”.");
+}
+
+async function analyzeFlat() {
+  if (!state.ready || state.analyzing) return;
+
+  state.analyzing = true;
+  elements.reportPanel.classList.add("hidden");
+  elements.reportRoot.innerHTML = "";
+  render();
+
+  const formData = new FormData();
+  formData.append("url", state.inputs.url);
+  formData.append("notes", state.inputs.notes || "Brak dodatkowych priorytetów.");
+  if (state.inputs.floorPlan) {
+    formData.append("floor_plan", state.inputs.floorPlan);
+  }
+
+  try {
+    const response = await fetch("/api/analyze", {
+      method: "POST",
+      body: formData,
+    });
+    const payload = await response.json();
+
+    if (!response.ok) {
+      throw new Error(payload.detail || "Nie udało się wykonać analizy.");
+    }
+
+    addBotMessage("Analiza gotowa. Raport pojawił się po prawej stronie.");
+    renderReport(payload.report);
+    elements.reportPanel.classList.remove("hidden");
+  } catch (error) {
+    addBotMessage(`Nie udało się wykonać analizy: ${error.message}`);
+    elements.reportPanel.classList.remove("hidden");
+    elements.reportRoot.innerHTML = `<div class="error-box">${escapeHtml(error.message)}</div>`;
+  } finally {
+    state.analyzing = false;
     render();
-  } else {
-    renderSideColumn();
   }
 }
 
-function getCurrentCard() {
-  return getVisibleCards(state)[state.currentIndex];
+function resetConversation() {
+  state = initialState();
+  elements.floorPlanInput.value = "";
+  elements.reportPanel.classList.add("hidden");
+  elements.reportRoot.innerHTML = "";
+  addBotMessage(
+    "Zaczynamy od nowa. Podeślij link do oferty dewelopera. Możesz od razu dopisać najważniejsze priorytety.",
+  );
+  render();
+}
+
+function render() {
+  renderMessages();
+  renderStep();
+  renderInputs();
+}
+
+function renderMessages() {
+  elements.chatLog.innerHTML = state.messages
+    .map(
+      (message) => `
+        <article class="message ${message.role}">
+          <span>${message.role === "bot" ? "FlatWise" : "Ty"}</span>
+          <p>${escapeHtml(message.text)}</p>
+        </article>
+      `,
+    )
+    .join("");
+  elements.chatLog.scrollTop = elements.chatLog.scrollHeight;
+}
+
+function renderStep() {
+  const labels = {
+    listing_url: "Pytanie 1/3",
+    floor_plan: state.inputs.notes.length >= 20 ? "Pytanie 2/2" : "Pytanie 2/3",
+    priorities: "Pytanie 3/3",
+    ready: "Gotowe",
+  };
+
+  elements.stepPill.textContent = state.analyzing ? "Analiza" : labels[state.step] || "Start";
+  elements.fileQuestion.classList.toggle("hidden", state.step !== "floor_plan");
+  elements.chatInput.disabled = state.analyzing;
+  elements.sendButton.disabled = state.analyzing;
+  elements.analyzeButton.disabled = !state.ready || state.analyzing;
+  elements.analyzeButton.textContent = state.analyzing ? "Analizuję..." : "Analizuj mieszkanie";
+
+  if (state.step === "floor_plan") {
+    elements.chatInput.placeholder = "Napisz „nie mam”, jeśli chcesz pominąć rzut...";
+  } else if (state.step === "priorities") {
+    elements.chatInput.placeholder = "Np. cisza, dobry układ, odsprzedaż, dojazd...";
+  } else {
+    elements.chatInput.placeholder = "Napisz odpowiedź...";
+  }
+}
+
+function renderInputs() {
+  const rows = [
+    ["Link do oferty", state.inputs.url || "Jeszcze nie podano"],
+    ["Rzut mieszkania", formatFloorPlan()],
+    ["Priorytety do analizy", state.inputs.notes || "Jeszcze nie podano"],
+  ];
+
+  elements.inputSummary.innerHTML = rows
+    .map(
+      ([label, value]) => `
+        <div>
+          <dt>${escapeHtml(label)}</dt>
+          <dd>${escapeHtml(value)}</dd>
+        </div>
+      `,
+    )
+    .join("");
+
+  if (state.analyzing) {
+    elements.statusText.textContent = "Pobieram ofertę i przygotowuję raport. To może potrwać kilkanaście sekund.";
+  } else if (state.ready) {
+    elements.statusText.textContent = "Dane są gotowe. Możesz uruchomić analizę.";
+  } else {
+    elements.statusText.textContent = "Odpowiedz na pytania w czacie, żeby uruchomić analizę.";
+  }
+}
+
+function renderReport(report) {
+  elements.reportRoot.innerHTML = `
+    <section class="verdict">
+      <span class="badge">${escapeHtml(report.verdict || "Wymaga sprawdzenia")}</span>
+      <strong>${escapeHtml(report.one_sentence || "Brak krótkiego podsumowania.")}</strong>
+      <p>Pewność: ${escapeHtml(String(report.confidence ?? "?"))}%</p>
+    </section>
+
+    <section class="report-grid">
+      ${renderAnalysisCard("Układ", report.layout_analysis)}
+      ${renderAnalysisCard("Lokalizacja", report.location_analysis)}
+      ${renderAnalysisCard("Finanse i odsprzedaż", report.financial_resale_view)}
+    </section>
+
+    ${renderListSection("Fakty z oferty", report.facts_found)}
+    ${renderListSection("Ryzyka i deal-breakery", report.deal_breakers)}
+    ${renderListSection("Pytania do dewelopera", report.questions_for_developer)}
+    ${renderListSection("Następne kroki due diligence", report.due_diligence_next_steps)}
+    ${renderListSection("Co zmieniłoby rekomendację", report.what_would_change_my_mind)}
+    ${renderListSection("Notatki o źródłach", report.source_notes)}
+    ${report.raw_response ? `<pre>${escapeHtml(report.raw_response)}</pre>` : ""}
+  `;
+}
+
+function renderAnalysisCard(title, data = {}) {
+  return `
+    <article class="analysis-card">
+      <h3>${escapeHtml(title)} <span>${escapeHtml(String(data.score ?? "?"))}/10</span></h3>
+      ${renderMiniList("Plusy", data.positives)}
+      ${renderMiniList("Ryzyka", data.risks)}
+      ${renderMiniList("Braki danych", data.missing_information)}
+    </article>
+  `;
+}
+
+function renderMiniList(title, items = []) {
+  if (!items?.length) return "";
+  return `
+    <div class="list-section compact">
+      <h4>${escapeHtml(title)}</h4>
+      <ul>${items.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>
+    </div>
+  `;
+}
+
+function renderListSection(title, items = []) {
+  if (!items?.length) return "";
+  return `
+    <section class="list-section">
+      <h3>${escapeHtml(title)}</h3>
+      <ul>${items.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>
+    </section>
+  `;
+}
+
+function addBotMessage(text) {
+  state.messages.push({ role: "bot", text });
+}
+
+function addUserMessage(text) {
+  state.messages.push({ role: "user", text });
+}
+
+function appendNotes(text) {
+  const cleaned = text.trim();
+  if (!cleaned) return;
+  state.inputs.notes = state.inputs.notes ? `${state.inputs.notes}\n${cleaned}` : cleaned;
+}
+
+function extractUrl(text) {
+  const match = text.match(/https?:\/\/[^\s]+/i);
+  if (!match) return "";
+
+  try {
+    return new URL(match[0]).toString();
+  } catch {
+    return "";
+  }
+}
+
+function isSkipIntent(text) {
+  return /\b(nie mam|pomiń|pomin|bez rzutu|brak|skip)\b/i.test(text);
+}
+
+function formatFloorPlan() {
+  if (state.inputs.floorPlan) return state.inputs.floorPlan.name;
+  if (state.inputs.floorPlanSkipped) return "Pominięto";
+  return "Jeszcze nie podano";
+}
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
 }
